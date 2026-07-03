@@ -14,7 +14,6 @@ from src.ui.session import (
     KEY_HISTORY,
     KEY_IS_RUNNING,
     KEY_SELECTED_RUN_ID,
-    KEY_WORKFLOW_RESULT,
 )
 from src.ui.sidebar import render_sidebar
 
@@ -24,7 +23,7 @@ def render_main(sqlite_skill: Any, run_workflow_fn: Any) -> None:
     # Orchestrate sidebar layout first
     render_sidebar(run_workflow_fn)
 
-    result = st.session_state.get(KEY_WORKFLOW_RESULT)
+    result = st.session_state.get("workflow_state")
     is_running = st.session_state.get(KEY_IS_RUNNING, False)
     selected_run_id = st.session_state.get(KEY_SELECTED_RUN_ID)
 
@@ -72,8 +71,7 @@ def render_welcome() -> None:
     )
 
     # Render upload panel directly on welcome/landing screen!
-    uploaded_files = comp.render_upload_panel()
-    st.session_state["uploaded_files"] = uploaded_files
+    comp.render_upload_panel()
 
     st.divider()
 

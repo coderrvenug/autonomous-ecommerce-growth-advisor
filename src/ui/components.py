@@ -83,14 +83,11 @@ def render_header(session_id: str) -> None:
 # ===========================================================================
 
 
-def render_upload_panel() -> dict[str, Any]:
+def render_upload_panel() -> None:
     """
     Render dynamic CSV upload section based on the selected analysis type.
-
-    Returns:
-        Dict mapping dataset_key → UploadedFile (or None if not uploaded).
     """
-    analysis_type = st.session_state.get("analysis_type_selector", "Executive")
+    analysis_type = st.session_state.get("analysis_type", "Executive")
 
     type_map = {
         "Products": ["products"],
@@ -108,13 +105,7 @@ def render_upload_panel() -> dict[str, Any]:
         "Files are validated for schema correctness, size (<= 5MB), and safety before analysis."
     )
 
-    uploaded: dict[str, Any] = {}
-    uploaded_files = st.session_state.setdefault("uploaded_files", {
-        "products": None,
-        "inventory": None,
-        "search_logs": None,
-        "promotions": None
-    })
+    from src.ui.session import handle_upload_change
 
     widget_map = {
         "products": "upload_products",
@@ -128,20 +119,19 @@ def render_upload_panel() -> dict[str, Any]:
         with cols[idx]:
             label = DATASET_LABELS[key]
             widget_key = widget_map[key]
-            uploaded_file = st.file_uploader(
+            st.file_uploader(
                 label,
                 type=["csv"],
                 key=widget_key,
                 help=f"Upload {key.replace('_', ' ')}.csv — max 5 MB",
+                on_change=handle_upload_change,
+                args=(key,),
             )
-            uploaded[key] = uploaded_file
 
             # Render status
-            is_staged = uploaded_files.get(key) is not None
+            is_staged = st.session_state.get(f"uploaded_{key}") is not None
             if is_staged:
                 st.success("Staged ✓", icon="✅")
-
-    return uploaded
 
 
 # ===========================================================================

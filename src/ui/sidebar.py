@@ -11,7 +11,6 @@ import streamlit as st
 from src.ui.session import (
     DATASET_KEYS,
     KEY_IS_RUNNING,
-    KEY_WORKFLOW_RESULT,
     can_run_analysis,
     get_session_id,
     get_workspace_dir,
@@ -34,9 +33,7 @@ def load_demo_data() -> None:
         if os.path.exists(src_file):
             dest_file = os.path.join(session_dir, f"{key}.csv")
             shutil.copy(src_file, dest_file)
-            paths = st.session_state.get("uploaded_files", {})
-            paths[key] = dest_file
-            st.session_state["uploaded_files"] = paths
+            st.session_state[f"uploaded_{key}"] = dest_file
 
 
 def render_sidebar(run_workflow_fn: Any) -> None:
@@ -52,7 +49,7 @@ def render_sidebar(run_workflow_fn: Any) -> None:
         st.radio(
             "Select Analysis Scope",
             options=["Executive", "Inventory", "Search", "Promotions", "Products"],
-            key="analysis_type_selector",
+            key="analysis_type",
             label_visibility="collapsed"
         )
 
@@ -60,22 +57,16 @@ def render_sidebar(run_workflow_fn: Any) -> None:
 
         # 3. Dataset Status Section
         st.subheader("Dataset Status")
-        uploaded = st.session_state.setdefault("uploaded_files", {
-            "products": None,
-            "inventory": None,
-            "search_logs": None,
-            "promotions": None
-        })
 
         datasets = [
-            ("Products", "products"),
-            ("Inventory", "inventory"),
-            ("Search Logs", "search_logs"),
-            ("Promotions", "promotions")
+            ("Products", "uploaded_products"),
+            ("Inventory", "uploaded_inventory"),
+            ("Search Logs", "uploaded_search_logs"),
+            ("Promotions", "uploaded_promotions")
         ]
 
-        for label, key in datasets:
-            is_uploaded = uploaded.get(key) is not None
+        for label, state_key in datasets:
+            is_uploaded = st.session_state.get(state_key) is not None
             with st.container(border=True):
                 c1, c2 = st.columns([1, 1])
                 c1.write(f"**{label}**")
@@ -97,7 +88,7 @@ def render_sidebar(run_workflow_fn: Any) -> None:
             key="action_run",
             disabled=disabled_run
         ):
-            run_workflow_fn(uploaded)
+            run_workflow_fn()
             st.session_state["nav"] = "Dashboard"
             st.rerun()
 
@@ -118,7 +109,7 @@ def render_sidebar(run_workflow_fn: Any) -> None:
 
         # 5. System Section
         st.subheader("System")
-        result = st.session_state.get(KEY_WORKFLOW_RESULT)
+        result = st.session_state.get("workflow_state")
         status_str = "Running" if is_running else ("Success" if result is not None and not isinstance(result, Exception) else "Idle")
 
         st.text("Current Model: Gemini 2.5 Flash")

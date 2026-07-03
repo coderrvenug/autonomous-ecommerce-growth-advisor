@@ -15,18 +15,16 @@ def test_any_analysis_files_uploaded(monkeypatch) -> None:
     """Proves that any_analysis_files_uploaded behaves correctly based on session_state."""
     import streamlit as st
 
-    from src.ui.session import KEY_UPLOADED_PATHS
-
     # 1. Empty state
     monkeypatch.setattr(st, "session_state", {})
     assert not any_analysis_files_uploaded()
 
     # 2. Only products uploaded (not a core analysis file)
-    monkeypatch.setattr(st, "session_state", {KEY_UPLOADED_PATHS: {"products": "/path/to/products.csv"}})
+    monkeypatch.setattr(st, "session_state", {"uploaded_products": "/path/to/products.csv"})
     assert not any_analysis_files_uploaded()
 
     # 3. Core analysis file uploaded
-    monkeypatch.setattr(st, "session_state", {KEY_UPLOADED_PATHS: {"search_logs": "/path/to/search_logs.csv"}})
+    monkeypatch.setattr(st, "session_state", {"uploaded_search_logs": "/path/to/search_logs.csv"})
     assert any_analysis_files_uploaded()
 
 
@@ -34,13 +32,9 @@ def test_get_uploaded_file_paths(monkeypatch) -> None:
     """Proves that get_uploaded_file_paths returns a list of 4 elements with empty strings for missing files."""
     import streamlit as st
 
-    from src.ui.session import KEY_UPLOADED_PATHS
-
     monkeypatch.setattr(st, "session_state", {
-        KEY_UPLOADED_PATHS: {
-            "products": "/path/to/products.csv",
-            "search_logs": "/path/to/search_logs.csv"
-        }
+        "uploaded_products": "/path/to/products.csv",
+        "uploaded_search_logs": "/path/to/search_logs.csv"
     })
 
     paths = get_uploaded_file_paths()

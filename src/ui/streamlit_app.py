@@ -75,8 +75,6 @@ from src.ui.dashboard import render_main
 from src.ui.session import (
     KEY_HISTORY,
     KEY_IS_RUNNING,
-    KEY_UPLOADED_PATHS,
-    KEY_WORKFLOW_RESULT,
     get_session_id,
     get_uploaded_file_paths,
     get_workspace_dir,
@@ -285,59 +283,49 @@ def _build_workflow() -> GrowthAdvisorWorkflow:
 # ===========================================================================
 
 
-def _run_workflow_and_store_result(uploaded_files: dict[str, Any]) -> None:
+def _run_workflow_and_store_result(uploaded_files: dict[str, Any] | None = None) -> None:
     """
     Execute the GrowthAdvisorWorkflow and store the result in session state.
-    Generates a new session ID and stages files dynamically to ensure clean state.
+    Validates staged files before running, keeping the session ID stable.
     """
-    # Grab old paths first (e.g. demo data)
-    old_paths = st.session_state.get(KEY_UPLOADED_PATHS, {})
-
-    # 1. Create a brand-new session ID and clean up old workflow results/states
-    reset_session()
-
-    # 2. Stage only the currently uploaded files under the new session ID
-    for key, file_obj in uploaded_files.items():
-        if file_obj is not None:
-            try:
-                stage_uploaded_file(key, file_obj)
-            except Exception as exc:
-                logger.error("Failed to stage %s for new run: %s", key, exc)
-
-    # 3. If no files were staged from uploader, copy old staged paths (demo data)
-    new_paths = st.session_state.get(KEY_UPLOADED_PATHS, {})
-    if not new_paths and old_paths:
-        import shutil
-        session_id = get_session_id()
-        workspace = get_workspace_dir()
-        session_dir = os.path.join(workspace, session_id)
-        os.makedirs(session_dir, exist_ok=True)
-        for key, old_path in old_paths.items():
-            if old_path and os.path.exists(old_path):
-                dest_path = os.path.join(session_dir, f"{key}.csv")
-                try:
-                    shutil.copy(old_path, dest_path)
-                    new_paths[key] = dest_path
-                except Exception as exc:
-                    logger.error("Failed to copy old path %s: %s", old_path, exc)
-        st.session_state[KEY_UPLOADED_PATHS] = new_paths
-
-    # 4. Retrieve the clean workspace staged file paths
     session_id = get_session_id()
     file_paths = get_uploaded_file_paths()
 
+    # 1. Before workflow execution, validate that each staged path exists, is inside workspace, and is non-empty
+    from pathlib import Path
+    try:
+        workspace_dir = Path(get_workspace_dir()).resolve()
+        for path_str in file_paths:
+            if path_str:
+                p = Path(path_str).resolve()
+                if not p.exists():
+                    raise FileNotFoundError(f"Staged file {p.name} does not exist.")
+                if p.stat().st_size == 0:
+                    raise ValueError(f"Staged file {p.name} is empty.")
+                # Verify path is inside workspace directory
+                try:
+                    p.relative_to(workspace_dir)
+                except ValueError as e:
+                    raise PermissionError(f"Security validation failed: file {p.name} is outside the workspace directory.") from e
+    except Exception as exc:
+        st.session_state["workflow_state"] = exc
+        st.session_state["analysis_complete"] = False
+        return
+
     st.session_state[KEY_IS_RUNNING] = True
-    st.session_state[KEY_WORKFLOW_RESULT] = None
+    st.session_state["workflow_state"] = None
+    st.session_state["analysis_complete"] = False
 
     try:
         workflow = _build_workflow()
         result: GrowthAdvisorState = workflow.run(session_id, file_paths)
-        st.session_state[KEY_WORKFLOW_RESULT] = result
+        st.session_state["workflow_state"] = result
+        st.session_state["analysis_complete"] = (result.workflow_status == "complete")
     except Exception as exc:
-        st.session_state[KEY_WORKFLOW_RESULT] = exc
+        st.session_state["workflow_state"] = exc
+        st.session_state["analysis_complete"] = False
     finally:
         st.session_state[KEY_IS_RUNNING] = False
-
 
     # Refresh history after successful run
     try:

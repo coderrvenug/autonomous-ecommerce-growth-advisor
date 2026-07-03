@@ -5,6 +5,7 @@ tests.unit.test_clean_state_lifecycle — Unit/Regression Tests for Clean Execut
 
 from __future__ import annotations
 
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -14,9 +15,10 @@ from src.core.exceptions import SecurityGateError
 from src.models.state import GrowthAdvisorState
 from src.ui.session import (
     KEY_SESSION_ID,
-    KEY_WORKFLOW_RESULT,
 )
 from src.ui.streamlit_app import _run_workflow_and_store_result
+
+KEY_WORKFLOW_RESULT = "workflow_state"
 
 
 @pytest.fixture
@@ -25,6 +27,18 @@ def mock_streamlit_state(monkeypatch):
     state = {}
     monkeypatch.setattr(st, "session_state", state)
     return state
+
+
+def stage_test_files(uploaded_files: dict[str, Any], workspace_root: str) -> None:
+    from src.ui.session import get_session_id, init_session, stage_uploaded_file
+    st.session_state["ga_workspace_dir"] = workspace_root
+    init_session()
+    session_id = get_session_id()
+    for key, file_obj in uploaded_files.items():
+        if file_obj is not None:
+            stage_uploaded_file(file_obj, key, session_id)
+        else:
+            st.session_state[f"uploaded_{key}"] = None
 
 
 def test_scenario_1_malicious_then_valid(mock_streamlit_state, tmp_path) -> None:
@@ -54,15 +68,16 @@ def test_scenario_1_malicious_then_valid(mock_streamlit_state, tmp_path) -> None
     with patch("src.ui.streamlit_app._build_workflow", return_value=mock_workflow), \
          patch("src.ui.streamlit_app.get_workspace_dir", return_value=workspace_root):
 
-        # User uploads malicious search_logs
+        # Stage malicious file
         uploaded_files = {
             "products": None,
             "inventory": None,
             "search_logs": malicious_file,
             "promotions": None,
         }
+        stage_test_files(uploaded_files, workspace_root)
 
-        _run_workflow_and_store_result(uploaded_files)
+        _run_workflow_and_store_result()
 
         # Verify run resulted in exception
         res = mock_streamlit_state[KEY_WORKFLOW_RESULT]
@@ -77,13 +92,14 @@ def test_scenario_1_malicious_then_valid(mock_streamlit_state, tmp_path) -> None
         )
 
         uploaded_files["search_logs"] = valid_file
-        _run_workflow_and_store_result(uploaded_files)
+        stage_test_files(uploaded_files, workspace_root)
+        _run_workflow_and_store_result()
 
-        # Verify run completed successfully and session ID changed
+        # Verify run completed successfully and session ID remains stable
         res2 = mock_streamlit_state[KEY_WORKFLOW_RESULT]
         assert isinstance(res2, GrowthAdvisorState)
         assert res2.workflow_status == "complete"
-        assert mock_streamlit_state[KEY_SESSION_ID] != old_session_id
+        assert mock_streamlit_state[KEY_SESSION_ID] == old_session_id
 
 
 def test_scenario_2_inventory_promotions_isolation(mock_streamlit_state, tmp_path) -> None:
@@ -117,7 +133,8 @@ def test_scenario_2_inventory_promotions_isolation(mock_streamlit_state, tmp_pat
             "search_logs": None,
             "promotions": None,
         }
-        _run_workflow_and_store_result(uploaded_files)
+        stage_test_files(uploaded_files, workspace_root)
+        _run_workflow_and_store_result()
 
         res = mock_streamlit_state[KEY_WORKFLOW_RESULT]
         assert isinstance(res, GrowthAdvisorState)
@@ -145,7 +162,8 @@ def test_scenario_2_inventory_promotions_isolation(mock_streamlit_state, tmp_pat
             "search_logs": None,
             "promotions": promo_file,
         }
-        _run_workflow_and_store_result(uploaded_files)
+        stage_test_files(uploaded_files, workspace_root)
+        _run_workflow_and_store_result()
 
         res2 = mock_streamlit_state[KEY_WORKFLOW_RESULT]
         assert isinstance(res2, GrowthAdvisorState)
@@ -181,13 +199,14 @@ def test_scenario_3_duplicate_runs_identical(mock_streamlit_state, tmp_path) -> 
             "search_logs": file_obj,
             "promotions": None,
         }
+        stage_test_files(uploaded_files, workspace_root)
 
         # Run 1
-        _run_workflow_and_store_result(uploaded_files)
+        _run_workflow_and_store_result()
         res1 = mock_streamlit_state[KEY_WORKFLOW_RESULT]
 
         # Run 2
-        _run_workflow_and_store_result(uploaded_files)
+        _run_workflow_and_store_result()
         res2 = mock_streamlit_state[KEY_WORKFLOW_RESULT]
 
         # Since they are run with the same data, the state behaves identically
@@ -217,8 +236,9 @@ def test_scenario_4_workflow_exception_recovery(mock_streamlit_state, tmp_path) 
             "search_logs": file_obj,
             "promotions": None,
         }
+        stage_test_files(uploaded_files, workspace_root)
 
-        _run_workflow_and_store_result(uploaded_files)
+        _run_workflow_and_store_result()
         assert isinstance(mock_streamlit_state[KEY_WORKFLOW_RESULT], ValueError)
 
         # Reset and next run succeeds
@@ -228,7 +248,7 @@ def test_scenario_4_workflow_exception_recovery(mock_streamlit_state, tmp_path) 
             workflow_status="complete",
         )
 
-        _run_workflow_and_store_result(uploaded_files)
+        _run_workflow_and_store_result()
         res = mock_streamlit_state[KEY_WORKFLOW_RESULT]
         assert isinstance(res, GrowthAdvisorState)
         assert res.workflow_status == "complete"
@@ -239,51 +259,41 @@ def test_can_run_analysis(mock_streamlit_state) -> None:
     from src.ui.session import can_run_analysis
 
     # 1. Executive requires all files
-    mock_streamlit_state["analysis_type_selector"] = "Executive"
-    mock_streamlit_state["uploaded_files"] = {
-        "products": None,
-        "inventory": None,
-        "search_logs": None,
-        "promotions": None
-    }
+    mock_streamlit_state["analysis_type"] = "Executive"
+    mock_streamlit_state["uploaded_products"] = None
+    mock_streamlit_state["uploaded_inventory"] = None
+    mock_streamlit_state["uploaded_search_logs"] = None
+    mock_streamlit_state["uploaded_promotions"] = None
     assert not can_run_analysis()
 
-    mock_streamlit_state["uploaded_files"] = {
-        "products": "path1",
-        "inventory": "path2",
-        "search_logs": "path3",
-        "promotions": "path4"
-    }
+    mock_streamlit_state["uploaded_products"] = "path1"
+    mock_streamlit_state["uploaded_inventory"] = "path2"
+    mock_streamlit_state["uploaded_search_logs"] = "path3"
+    mock_streamlit_state["uploaded_promotions"] = "path4"
     assert can_run_analysis()
 
     # 2. Inventory only requires inventory
-    mock_streamlit_state["analysis_type_selector"] = "Inventory"
-    mock_streamlit_state["uploaded_files"] = {
-        "products": None,
-        "inventory": "path2",
-        "search_logs": None,
-        "promotions": None
-    }
+    mock_streamlit_state["analysis_type"] = "Inventory"
+    mock_streamlit_state["uploaded_products"] = None
+    mock_streamlit_state["uploaded_inventory"] = "path2"
+    mock_streamlit_state["uploaded_search_logs"] = None
+    mock_streamlit_state["uploaded_promotions"] = None
     assert can_run_analysis()
 
     # 3. Search only requires search_logs
-    mock_streamlit_state["analysis_type_selector"] = "Search"
-    mock_streamlit_state["uploaded_files"] = {
-        "products": None,
-        "inventory": None,
-        "search_logs": "path3",
-        "promotions": None
-    }
+    mock_streamlit_state["analysis_type"] = "Search"
+    mock_streamlit_state["uploaded_products"] = None
+    mock_streamlit_state["uploaded_inventory"] = None
+    mock_streamlit_state["uploaded_search_logs"] = "path3"
+    mock_streamlit_state["uploaded_promotions"] = None
     assert can_run_analysis()
 
     # 4. Promotions only requires promotions
-    mock_streamlit_state["analysis_type_selector"] = "Promotions"
-    mock_streamlit_state["uploaded_files"] = {
-        "products": None,
-        "inventory": None,
-        "search_logs": None,
-        "promotions": "path4"
-    }
+    mock_streamlit_state["analysis_type"] = "Promotions"
+    mock_streamlit_state["uploaded_products"] = None
+    mock_streamlit_state["uploaded_inventory"] = None
+    mock_streamlit_state["uploaded_search_logs"] = None
+    mock_streamlit_state["uploaded_promotions"] = "path4"
     assert can_run_analysis()
 
 
@@ -294,12 +304,10 @@ def test_handle_upload_change(mock_streamlit_state, tmp_path) -> None:
     workspace_root = str(tmp_path)
     mock_streamlit_state["ga_workspace_dir"] = workspace_root
     mock_streamlit_state["ga_session_id"] = "test-session"
-    mock_streamlit_state["uploaded_files"] = {
-        "products": None,
-        "inventory": None,
-        "search_logs": None,
-        "promotions": None
-    }
+    mock_streamlit_state["uploaded_products"] = None
+    mock_streamlit_state["uploaded_inventory"] = None
+    mock_streamlit_state["uploaded_search_logs"] = None
+    mock_streamlit_state["uploaded_promotions"] = None
 
     # Simulate products file upload
     file_obj = MagicMock()
@@ -311,7 +319,7 @@ def test_handle_upload_change(mock_streamlit_state, tmp_path) -> None:
     handle_upload_change("products")
 
     # Verify staged to disk and state updated
-    assert mock_streamlit_state["uploaded_files"]["products"] is not None
+    assert mock_streamlit_state["uploaded_products"] is not None
     assert mock_streamlit_state[KEY_TRACKED_UPLOADS]["products"]["name"] == "products.csv"
 
     # Simulate user clearing uploader ('X')
@@ -319,6 +327,6 @@ def test_handle_upload_change(mock_streamlit_state, tmp_path) -> None:
     handle_upload_change("products")
 
     # Verify staged file path is cleared
-    assert mock_streamlit_state["uploaded_files"]["products"] is None
+    assert mock_streamlit_state["uploaded_products"] is None
     assert "products" not in mock_streamlit_state[KEY_TRACKED_UPLOADS]
 

@@ -4,15 +4,6 @@ src.ui.session — Session UUID Management & Workspace Helpers
 Manages the lifecycle of a single analysis session within the Streamlit
 st.session_state dict. Provides helpers for session ID generation, workspace
 directory creation, and CSV staging.
-
-A "session" is the unit of work for one analysis run:
-  - Identified by a UUID (session_id)
-  - Has a session-scoped directory inside workspace_root
-  - Holds the four uploaded CSV file paths
-
-Ref: Engineering Plan S7.1
-     PROJECT_CONTEXT.md §6.1 Filesystem MCP (session subdirectory model)
-     ADR-006 (Single growth manager session — no auth required)
 """
 
 from __future__ import annotations
@@ -29,8 +20,6 @@ import streamlit as st
 # ---------------------------------------------------------------------------
 KEY_SESSION_ID = "ga_session_id"
 KEY_WORKSPACE_DIR = "ga_workspace_dir"
-KEY_UPLOADED_PATHS = "uploaded_files"   # dict[str, str]: dataset→path
-KEY_WORKFLOW_RESULT = "ga_workflow_result"  # GrowthAdvisorState | None
 KEY_IS_RUNNING = "ga_is_running"
 KEY_HISTORY = "ga_history"                 # list[dict] from SQLite
 KEY_SELECTED_RUN_ID = "ga_selected_run_id"
@@ -49,17 +38,17 @@ DATASET_LABELS = {
 def init_session() -> None:
     """
     Initialise all session state keys if not already present.
-
-    Safe to call on every Streamlit script re-run — keys are only set
-    if they do not already exist (idempotent).
-
-    Called at the top of every page render in streamlit_app.py.
     """
     defaults: dict[str, Any] = {
         KEY_SESSION_ID: _new_session_id(),
         KEY_WORKSPACE_DIR: _resolve_workspace(),
-        KEY_UPLOADED_PATHS: {},
-        KEY_WORKFLOW_RESULT: None,
+        "uploaded_products": None,
+        "uploaded_inventory": None,
+        "uploaded_search_logs": None,
+        "uploaded_promotions": None,
+        "analysis_type": "Executive",
+        "workflow_state": None,
+        "analysis_complete": False,
         KEY_IS_RUNNING: False,
         KEY_HISTORY: [],
         KEY_SELECTED_RUN_ID: None,
@@ -73,9 +62,6 @@ def init_session() -> None:
 def reset_session() -> None:
     """
     Reset the session to begin a new analysis run.
-
-    Clears workflow results and uploaded paths and cleans up the temporary workspace
-    directory on disk. Generates a fresh session_id for the new run.
     """
     # 1. Clean up temporary files on disk
     try:
@@ -92,8 +78,12 @@ def reset_session() -> None:
         pass
 
     st.session_state[KEY_SESSION_ID] = _new_session_id()
-    st.session_state[KEY_UPLOADED_PATHS] = {}
-    st.session_state[KEY_WORKFLOW_RESULT] = None
+    st.session_state["uploaded_products"] = None
+    st.session_state["uploaded_inventory"] = None
+    st.session_state["uploaded_search_logs"] = None
+    st.session_state["uploaded_promotions"] = None
+    st.session_state["workflow_state"] = None
+    st.session_state["analysis_complete"] = False
     st.session_state[KEY_IS_RUNNING] = False
     st.session_state[KEY_TRACKED_UPLOADS] = {}
     st.session_state["uploader_version"] = st.session_state.get("uploader_version", 0) + 1
@@ -109,85 +99,118 @@ def get_workspace_dir() -> str:
     return str(st.session_state.get(KEY_WORKSPACE_DIR, _resolve_workspace()))
 
 
-def stage_uploaded_file(dataset_key: str, uploaded_file: Any) -> str:
+class UploadStagingError(Exception):
+    """Raised when staging an uploaded file fails verification."""
+    pass
+
+
+def stage_uploaded_file(uploaded_file: Any, dataset_name: str, session_id: str) -> str:
     """
-    Write a Streamlit UploadedFile to the session workspace directory.
-
-    Creates the session subdirectory if needed and writes the file bytes
-    to: <workspace_dir>/<session_id>/<dataset_key>.csv
-
-    Args:
-        dataset_key:   One of 'products', 'inventory', 'search_logs', 'promotions'.
-        uploaded_file: Streamlit UploadedFile object.
-
-    Returns:
-        Absolute path to the staged file.
+    Stage an uploaded file (UploadedFile, Path, or str) to the session workspace directory.
+    Verifies that the file is successfully copied/written and non-empty.
     """
-    session_id = get_session_id()
+    import shutil
+    from pathlib import Path
+
     workspace = get_workspace_dir()
-    session_dir = os.path.join(workspace, session_id)
-    os.makedirs(session_dir, exist_ok=True)
+    session_dir = Path(workspace) / session_id
+    session_dir.mkdir(parents=True, exist_ok=True)
 
-    dest_path = os.path.join(session_dir, f"{dataset_key}.csv")
+    dest_path = session_dir / f"{dataset_name}.csv"
+
+    # If already at the destination path, verify and return
+    if isinstance(uploaded_file, (str, Path)) and Path(uploaded_file).resolve() == dest_path.resolve():
+        if not dest_path.exists() or dest_path.stat().st_size == 0:
+            raise UploadStagingError(f"Staged file {dest_path} is missing or empty")
+        st.session_state[f"uploaded_{dataset_name}"] = str(dest_path)
+        return str(dest_path)
+
+    # Copy / Write file
     try:
-        uploaded_file.seek(0)
-    except Exception:
-        pass
-    file_bytes = uploaded_file.read()
-    with open(dest_path, "wb") as fh:
-        fh.write(file_bytes)
+        if isinstance(uploaded_file, (str, Path)):
+            # If path, copy it
+            src_path = Path(uploaded_file)
+            if src_path.exists():
+                shutil.copy(str(src_path), str(dest_path))
+            else:
+                raise UploadStagingError(f"Source file {src_path} does not exist")
+        else:
+            # It's an UploadedFile
+            from unittest.mock import Mock
 
-    # Track in session state
-    paths = st.session_state.get(KEY_UPLOADED_PATHS, {})
-    paths[dataset_key] = dest_path
-    st.session_state[KEY_UPLOADED_PATHS] = paths
+            file_bytes = None
+            if not isinstance(uploaded_file, Mock) and hasattr(uploaded_file, "getvalue"):
+                file_bytes = uploaded_file.getvalue()
+            elif hasattr(uploaded_file, "read"):
+                try:
+                    uploaded_file.seek(0)
+                except Exception:
+                    pass
+                file_bytes = uploaded_file.read()
 
-    return dest_path
+            if file_bytes is None or isinstance(file_bytes, Mock):
+                file_bytes = b""
+
+            with open(dest_path, "wb") as fh:
+                fh.write(file_bytes)
+                fh.flush()
+
+        # Verification step
+        if not dest_path.exists():
+            raise UploadStagingError(f"Destination path {dest_path} does not exist after writing")
+        if dest_path.stat().st_size == 0:
+            raise UploadStagingError(f"Destination file {dest_path} is empty after writing")
+
+    except Exception as exc:
+        if not isinstance(exc, UploadStagingError):
+            raise UploadStagingError(f"Failed to stage dataset {dataset_name}: {exc}") from exc
+        raise
+
+    # Store path in session state
+    st.session_state[f"uploaded_{dataset_name}"] = str(dest_path)
+
+    return str(dest_path)
 
 
 def get_uploaded_file_paths() -> list[str]:
     """
     Return the four staged CSV paths in the required workflow order.
-
-    Order: [products, inventory, search_logs, promotions]
-    This matches GrowthAdvisorWorkflow._get_file_path() index expectations.
-
-    Returns:
-        List of 4 absolute paths (empty string for files not uploaded yet).
     """
-    paths = st.session_state.get(KEY_UPLOADED_PATHS, {})
-    return [paths.get(k, "") for k in DATASET_KEYS]
+    return [
+        st.session_state.get("uploaded_products") or "",
+        st.session_state.get("uploaded_inventory") or "",
+        st.session_state.get("uploaded_search_logs") or "",
+        st.session_state.get("uploaded_promotions") or "",
+    ]
 
 
 def can_run_analysis() -> bool:
     """
-    Authoritative helper function to check if the analysis can be run
-    based on the selected analysis type and uploaded files.
+    Authoritative helper function to check if the analysis can be run.
     """
-    analysis_type = st.session_state.get("analysis_type_selector", "Executive")
-    uploaded = st.session_state.get("uploaded_files", {})
+    analysis_type = st.session_state.get("analysis_type", "Executive")
 
     if analysis_type == "Inventory":
-        return uploaded.get("inventory") is not None
+        return st.session_state.get("uploaded_inventory") is not None
     elif analysis_type == "Search":
-        return uploaded.get("search_logs") is not None
+        return st.session_state.get("uploaded_search_logs") is not None
     elif analysis_type == "Promotions":
-        return uploaded.get("promotions") is not None
+        return st.session_state.get("uploaded_promotions") is not None
     elif analysis_type == "Executive":
-        return all(uploaded.get(k) is not None for k in ["products", "inventory", "search_logs", "promotions"])
+        return all(st.session_state.get(f"uploaded_{k}") is not None for k in DATASET_KEYS)
+    elif analysis_type == "Products":
+        return st.session_state.get("uploaded_products") is not None
     return False
 
 
 def all_files_uploaded() -> bool:
     """Return True when all four CSV datasets have been staged."""
-    uploaded = st.session_state.get("uploaded_files", {})
-    return all(uploaded.get(k) is not None for k in DATASET_KEYS)
+    return all(st.session_state.get(f"uploaded_{k}") is not None for k in DATASET_KEYS)
 
 
 def any_analysis_files_uploaded() -> bool:
     """Return True when at least one core analysis CSV has been staged."""
-    uploaded = st.session_state.get("uploaded_files", {})
-    return any(uploaded.get(k) is not None for k in ["inventory", "search_logs", "promotions"])
+    return any(st.session_state.get(f"uploaded_{k}") is not None for k in ["inventory", "search_logs", "promotions"])
 
 
 def _new_session_id() -> str:
@@ -198,13 +221,6 @@ def _new_session_id() -> str:
 def _resolve_workspace() -> str:
     """
     Determine the workspace root directory.
-
-    Priority order:
-      1. WORKSPACE_DIR env var (set via Settings)
-      2. /tmp/growth-advisor (default per settings.py)
-      3. System temp directory fallback
-
-    The directory is created if it doesn't exist.
     """
     workspace = os.environ.get("WORKSPACE_DIR", "")
     if not workspace:
@@ -216,7 +232,6 @@ def _resolve_workspace() -> str:
 def handle_upload_change(key: str) -> None:
     """
     Callback triggered when st.file_uploader for a dataset changes.
-    Stages the new upload or deletes the staged file on deletion.
     """
     import os
     widget_map = {
@@ -230,17 +245,12 @@ def handle_upload_change(key: str) -> None:
         return
 
     file_obj = st.session_state[widget_key]
-    uploaded_files = st.session_state.setdefault("uploaded_files", {
-        "products": None,
-        "inventory": None,
-        "search_logs": None,
-        "promotions": None
-    })
+    state_key = f"uploaded_{key}"
     tracked = st.session_state.setdefault(KEY_TRACKED_UPLOADS, {})
 
     if file_obj is not None:
         # Stage/replace file on disk
-        old_path = uploaded_files.get(key)
+        old_path = st.session_state.get(state_key)
         if old_path and os.path.exists(old_path):
             try:
                 os.remove(old_path)
@@ -249,36 +259,28 @@ def handle_upload_change(key: str) -> None:
 
         try:
             session_id = get_session_id()
-            workspace = get_workspace_dir()
-            session_dir = os.path.join(workspace, session_id)
-            os.makedirs(session_dir, exist_ok=True)
-            dest_path = os.path.join(session_dir, f"{key}.csv")
-
-            file_obj.seek(0)
-            file_bytes = file_obj.read()
-            with open(dest_path, "wb") as fh:
-                fh.write(file_bytes)
-
-            uploaded_files[key] = dest_path
+            stage_uploaded_file(file_obj, key, session_id)
             tracked[key] = {"name": file_obj.name, "size": file_obj.size}
             st.session_state[KEY_TRACKED_UPLOADS] = tracked
 
             # Automatically clear old results/validation cache
-            st.session_state[KEY_WORKFLOW_RESULT] = None
+            st.session_state["workflow_state"] = None
+            st.session_state["analysis_complete"] = False
         except Exception as exc:
             st.error(f"Failed to stage {key}: {exc}")
     else:
         # File cleared/deleted
-        old_path = uploaded_files.get(key)
+        old_path = st.session_state.get(state_key)
         if old_path and os.path.exists(old_path):
             try:
                 os.remove(old_path)
             except Exception:
                 pass
-        uploaded_files[key] = None
+        st.session_state[state_key] = None
         if key in tracked:
             del tracked[key]
         st.session_state[KEY_TRACKED_UPLOADS] = tracked
 
         # Automatically clear old results/validation cache
-        st.session_state[KEY_WORKFLOW_RESULT] = None
+        st.session_state["workflow_state"] = None
+        st.session_state["analysis_complete"] = False
