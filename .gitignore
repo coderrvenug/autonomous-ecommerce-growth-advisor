@@ -1,0 +1,70 @@
+# ===========================================================================
+# Autonomous E-commerce Growth Advisor — .gitignore
+# ===========================================================================
+
+# Secrets — NEVER commit real environment variables
+.env
+
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyo
+*.pyc
+
+# Distribution / packaging
+dist/
+build/
+*.egg-info/
+.eggs/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Type checker caches
+.mypy_cache/
+.dmypy.json
+
+# Linter caches
+.ruff_cache/
+
+# Test output & coverage
+.pytest_cache/
+htmlcov/
+.coverage
+coverage.xml
+
+# Database files — not committed (generated at runtime)
+*.db
+*.sqlite
+*.sqlite3
+
+# Uploaded CSV files — not committed (runtime temp files)
+/tmp/
+
+# Data directory — keep mock CSVs but ignore generated outputs
+data/output/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Docker build artifacts
+*.tar
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Streamlit
+.streamlit/secrets.toml
+
+reports/
+logs/
+uploads/
+workspace/
+temp/

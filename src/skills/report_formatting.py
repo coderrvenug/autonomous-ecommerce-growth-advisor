@@ -1,0 +1,304 @@
+"""
+src.skills.report_formatting — Report Formatting Skill
+=======================================================
+Deterministic Python/Markdown template assembler used by the Growth Strategist
+to render the priority opportunity matrix table and the complete executive
+briefing document.
+
+This is a PURELY DETERMINISTIC skill — no LLM calls, no I/O.
+
+All methods are @staticmethod. No instance state is required.
+
+Owner: Growth Strategist, Trust & Security Advisor
+Consumers: GrowthStrategist.synthesize(), TrustSecurityAdvisor (security report)
+
+Ref: Engineering Plan S3.8
+     PROJECT_CONTEXT.md §4 Skill Matrix (Report Formatting)
+     ADR-002 Skill 4 | IMPLEMENTATION_PLAN.md §5.6
+"""
+
+from __future__ import annotations
+
+import logging
+import textwrap
+from datetime import datetime, timezone
+
+from src.models.recommendations import RecommendationCard
+from src.models.security import SecurityAssessment
+
+logger = logging.getLogger(__name__)
+
+# ---------------------------------------------------------------------------
+# Priority matrix table column widths (characters)
+# ---------------------------------------------------------------------------
+_COL_PRIORITY = 8
+_COL_DOMAIN = 12
+_COL_TITLE = 40
+_COL_IMPACT = 30
+_COL_CONFIDENCE = 12
+
+
+class ReportFormattingSkill:
+    """
+    Deterministic Markdown report template assembler.
+
+    Renders structured data models (RecommendationCard, SecurityAssessment)
+    into human-readable Markdown documents suitable for the Streamlit UI
+    and executive briefing persistence.
+
+    Ref: Engineering Plan S3.8 | ADR-002 Skill 4
+    """
+
+    # -------------------------------------------------------------------------
+    # Priority Matrix Table
+    # -------------------------------------------------------------------------
+
+    @staticmethod
+    def format_priority_matrix(
+        recommendations: list[RecommendationCard],
+    ) -> str:
+        """
+        Render a Markdown table of recommendations sorted by priority.
+
+        Table columns: Priority | Domain | Title | Est. Impact | Confidence
+
+        Recommendations are sorted by their priority field (1 = highest).
+        Long text is truncated with ellipsis to maintain table alignment.
+
+        Args:
+            recommendations: Combined list from all three specialist agents.
+                             May include search, inventory, and promotion cards.
+
+        Returns:
+            Markdown string containing the formatted priority matrix table.
+            Returns a placeholder message if the list is empty.
+
+        Ref: Engineering Plan S3.8 | PROJECT_CONTEXT.md §1.4 (actionability)
+        """
+        if not recommendations:
+            return "_No recommendations generated. Insufficient anomaly data detected._\n"
+
+        sorted_recs = sorted(recommendations, key=lambda r: r.priority)
+
+        # Table header
+        header = (
+            f"| {'#':<{_COL_PRIORITY}} "
+            f"| {'Domain':<{_COL_DOMAIN}} "
+            f"| {'Opportunity':<{_COL_TITLE}} "
+            f"| {'Estimated Impact':<{_COL_IMPACT}} "
+            f"| {'Confidence':<{_COL_CONFIDENCE}} |"
+        )
+        separator = (
+            f"|{'-' * (_COL_PRIORITY + 2)}"
+            f"|{'-' * (_COL_DOMAIN + 2)}"
+            f"|{'-' * (_COL_TITLE + 2)}"
+            f"|{'-' * (_COL_IMPACT + 2)}"
+            f"|{'-' * (_COL_CONFIDENCE + 2)}|"
+        )
+
+        rows: list[str] = [header, separator]
+
+        for rec in sorted_recs:
+            title = ReportFormattingSkill._truncate(rec.title, _COL_TITLE)
+            impact = ReportFormattingSkill._truncate(rec.business_impact, _COL_IMPACT)
+            domain = rec.domain.capitalize()
+            confidence_emoji = {"high": "🟢", "medium": "🟡", "low": "🔴"}.get(
+                rec.confidence, ""
+            )
+            confidence_str = f"{confidence_emoji} {rec.confidence.capitalize()}"
+
+            row = (
+                f"| {rec.priority:<{_COL_PRIORITY}} "
+                f"| {domain:<{_COL_DOMAIN}} "
+                f"| {title:<{_COL_TITLE}} "
+                f"| {impact:<{_COL_IMPACT}} "
+                f"| {confidence_str:<{_COL_CONFIDENCE + 3}} |"
+            )
+            rows.append(row)
+
+        return "\n".join(rows) + "\n"
+
+    # -------------------------------------------------------------------------
+    # Executive Briefing Document
+    # -------------------------------------------------------------------------
+
+    @staticmethod
+    def format_executive_briefing_scaffold(
+        session_id: str,
+        timestamp: str,
+        priority_table: str,
+        narrative: str,
+    ) -> str:
+        """
+        Assemble the complete Markdown executive briefing document.
+
+        Structure:
+          # 📊 Executive Growth Briefing
+          **Session**: {session_id} | **Generated**: {timestamp}
+          ---
+          ## 🎯 Priority Opportunity Matrix
+          {priority_table}
+          ## 📝 Strategic Narrative
+          {narrative}
+          ---
+          *Generated by the Autonomous E-commerce Growth Advisor*
+
+        Args:
+            session_id:     Current analysis session identifier (UUID).
+            timestamp:      ISO 8601 generation timestamp.
+            priority_table: Pre-rendered Markdown table from format_priority_matrix().
+            narrative:      LLM-authored executive narrative from Growth Strategist.
+
+        Returns:
+            Complete Markdown briefing string ready for display or persistence.
+
+        Ref: Engineering Plan S3.8 | PROJECT_CONTEXT.md §1.4
+        """
+        return textwrap.dedent(f"""\
+            # 📊 Executive Growth Briefing
+
+            **Session**: `{session_id}` | **Generated**: {timestamp}
+
+            ---
+
+            ## 🎯 Priority Opportunity Matrix
+
+            {priority_table}
+
+            ---
+
+            ## 📝 Strategic Narrative
+
+            {narrative}
+
+            ---
+
+            *Generated by the Autonomous E-commerce Growth Advisor*
+            *Powered by Google Gemini · Google × Kaggle AI Agents Capstone*
+        """)
+
+    @staticmethod
+    def format_security_assessment(assessment: SecurityAssessment) -> str:
+        """
+        Format a SecurityAssessment model as a Markdown status block.
+
+        Produces a clearly labelled PASS / FAIL status block suitable for
+        embedding in the Streamlit UI security section.
+
+        PASS example:
+          ## 🔒 Security Assessment: PASS
+          **Risk Tier**: low
+          ...
+
+        FAIL example:
+          ## 🚨 Security Assessment: FAIL
+          **Risk Tier**: high
+          ...
+
+        Args:
+            assessment: SecurityAssessment Pydantic model from TrustSecurityAdvisor.
+
+        Returns:
+            Markdown-formatted security status block string.
+
+        Ref: Engineering Plan S3.8 | ADR-005
+        """
+        is_pass = assessment.status == "pass"
+        status_emoji = "🔒" if is_pass else "🚨"
+        status_label = "PASS" if is_pass else "FAIL"
+        risk_emoji = {
+            "low": "🟢",
+            "medium": "🟡",
+            "high": "🔴",
+            "critical": "🚫",
+        }.get(assessment.risk_tier, "")
+
+        checks_block = "\n".join(
+            f"  - ✅ {check}" for check in assessment.checks_performed
+        )
+        if not checks_block:
+            checks_block = "  _No checks recorded._"
+
+        failed_block = ""
+        if assessment.failed_checks:
+            failed_lines = "\n".join(
+                f"  - ❌ {check}" for check in assessment.failed_checks
+            )
+            failed_block = f"\n**Failed Checks**:\n{failed_lines}\n"
+
+        return textwrap.dedent(f"""\
+            ## {status_emoji} Security Assessment: {status_label}
+
+            **Risk Tier**: {risk_emoji} {assessment.risk_tier.capitalize()}
+            **Timestamp**: {assessment.timestamp}
+
+            **Summary**: {assessment.assessment}
+
+            **Checks Performed**:
+            {checks_block}
+            {failed_block}
+        """)
+
+    @staticmethod
+    def format_domain_section(
+        domain: str,
+        recommendations: list[RecommendationCard],
+    ) -> str:
+        """
+        Format recommendations for a single domain as a Markdown section.
+
+        Used by the Growth Strategist to build domain-specific sub-sections
+        within the executive briefing before LLM narrative synthesis.
+
+        Args:
+            domain:          Domain name: 'search', 'inventory', or 'promotion'.
+            recommendations: Recommendation cards for this domain only.
+
+        Returns:
+            Formatted Markdown section string for the domain.
+        """
+        domain_emoji = {
+            "search": "🔍",
+            "inventory": "📦",
+            "promotion": "🎯",
+        }.get(domain, "📌")
+
+        if not recommendations:
+            return f"### {domain_emoji} {domain.capitalize()} Analysis\n\n_No significant anomalies detected._\n\n"
+
+        sorted_recs = sorted(recommendations, key=lambda r: r.priority)
+        lines = [f"### {domain_emoji} {domain.capitalize()} Analysis\n"]
+
+        for rec in sorted_recs:
+            lines.append(f"#### {rec.priority}. {rec.title}")
+            lines.append(f"**Evidence**: {rec.evidence}")
+            lines.append(f"**Business Impact**: {rec.business_impact}")
+            lines.append(f"**Action Plan**:\n{rec.action_plan}")
+            lines.append(f"**Confidence**: {rec.confidence.capitalize()}\n")
+
+        return "\n".join(lines)
+
+    # -------------------------------------------------------------------------
+    # Helpers
+    # -------------------------------------------------------------------------
+
+    @staticmethod
+    def _truncate(text: str, max_length: int) -> str:
+        """
+        Truncate text to max_length characters, adding '…' if truncated.
+
+        Args:
+            text:       Input string.
+            max_length: Maximum allowed character count.
+
+        Returns:
+            Original text if short enough, otherwise truncated with '…'.
+        """
+        if len(text) <= max_length:
+            return text
+        return text[: max_length - 1] + "…"
+
+    @staticmethod
+    def current_iso_timestamp() -> str:
+        """Return the current UTC time as an ISO 8601 string."""
+        return datetime.now(tz=timezone.utc).isoformat()

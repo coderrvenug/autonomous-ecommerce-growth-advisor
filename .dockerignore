@@ -1,0 +1,40 @@
+# ===========================================================================
+# .dockerignore — Exclude files from Docker build context
+# ===========================================================================
+
+# Git history
+.git/
+.gitignore
+
+# Secrets
+.env
+
+# Python caches
+__pycache__/
+*.py[cod]
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+
+# Test artifacts
+htmlcov/
+.coverage
+coverage.xml
+
+# Database files (generated at runtime)
+*.db
+*.sqlite
+
+# Development data — not needed in image
+data/output/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Documentation (not needed in runtime image)
+docs/

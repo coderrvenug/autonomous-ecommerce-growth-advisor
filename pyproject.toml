@@ -1,0 +1,105 @@
+[project]
+name = "growth-advisor"
+version = "0.1.0"
+description = "Autonomous E-commerce Growth Advisor — Google x Kaggle AI Agents Capstone"
+requires-python = ">=3.12,<3.13"
+authors = [{ name = "Growth Advisor Team" }]
+readme = "README.md"
+dependencies = [
+    "google-adk>=1.0.0",
+    "google-generativeai>=0.8.0",
+    "pandas>=2.2.0",
+    "numpy>=1.26.0",
+    "streamlit>=1.35.0",
+    "pydantic>=2.7.0",
+    "pydantic-settings>=2.3.0",
+    "mcp>=1.0.0",
+    "python-dotenv>=1.0.0",
+    "supervisor>=4.2.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-cov>=5.0.0",
+    "mypy>=1.10.0",
+    "ruff>=0.4.0",
+    "pandas-stubs>=2.2.0",
+]
+
+# ---------------------------------------------------------------------------
+# Ruff — Formatter & Linter
+# Rules: I (isort), F (pyflakes), E (pycodestyle errors), W (pycodestyle warnings)
+# Ref: PROJECT_CONTEXT.md §8 Linting & Formatting
+# ---------------------------------------------------------------------------
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["I", "F", "E", "W"]
+ignore = ["E501", "E402"]
+
+
+
+[tool.ruff.lint.isort]
+known-first-party = ["src"]
+
+# ---------------------------------------------------------------------------
+# Mypy — Strict Static Type Checking
+# Ref: PROJECT_CONTEXT.md §8 Typing
+# ---------------------------------------------------------------------------
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unused_ignores = false
+files = ["src", "tests"]
+exclude = ["data/"]
+
+[[tool.mypy.overrides]]
+module = "streamlit.*"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = "tests.*"
+ignore_errors = true
+
+
+
+
+# ---------------------------------------------------------------------------
+# Pytest — Test Runner
+# Ref: PROJECT_CONTEXT.md §8 Testing
+# ---------------------------------------------------------------------------
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--cov=src --cov-report=term-missing -v"
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+
+# ---------------------------------------------------------------------------
+# Coverage — minimum thresholds
+# Ref: PROJECT_CONTEXT.md §11 Definition of Done (80% coverage minimum)
+# ---------------------------------------------------------------------------
+[tool.coverage.run]
+source = ["src"]
+omit = [
+    "src/ui/*",    # Streamlit UI — excluded from coverage requirements
+    "*/mcp/*",     # MCP server processes — tested via integration tests
+]
+
+[tool.coverage.report]
+# NOTE: Global fail_under is set to 0 here because most modules are
+# currently implemented as scaffolded stubs (NotImplementedError).
+# The threshold will be raised to 80 as each milestone is completed.
+# Per-module minimums are enforced within the milestone test runs.
+fail_under = 0
+show_missing = true
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src"]
