@@ -29,11 +29,12 @@ import streamlit as st
 # ---------------------------------------------------------------------------
 KEY_SESSION_ID = "ga_session_id"
 KEY_WORKSPACE_DIR = "ga_workspace_dir"
-KEY_UPLOADED_PATHS = "ga_uploaded_paths"   # dict[str, str]: dataset→path
+KEY_UPLOADED_PATHS = "uploaded_files"   # dict[str, str]: dataset→path
 KEY_WORKFLOW_RESULT = "ga_workflow_result"  # GrowthAdvisorState | None
 KEY_IS_RUNNING = "ga_is_running"
 KEY_HISTORY = "ga_history"                 # list[dict] from SQLite
 KEY_SELECTED_RUN_ID = "ga_selected_run_id"
+KEY_TRACKED_UPLOADS = "ga_tracked_uploads"  # dict[str, dict]
 
 # Dataset ordering required by GrowthAdvisorWorkflow
 DATASET_KEYS = ["products", "inventory", "search_logs", "promotions"]
@@ -62,6 +63,7 @@ def init_session() -> None:
         KEY_IS_RUNNING: False,
         KEY_HISTORY: [],
         KEY_SELECTED_RUN_ID: None,
+        KEY_TRACKED_UPLOADS: {},
     }
     for key, value in defaults.items():
         if key not in st.session_state:
@@ -72,13 +74,28 @@ def reset_session() -> None:
     """
     Reset the session to begin a new analysis run.
 
-    Clears workflow results and uploaded paths but preserves the workspace
-    directory. Generates a fresh session_id for the new run.
+    Clears workflow results and uploaded paths and cleans up the temporary workspace
+    directory on disk. Generates a fresh session_id for the new run.
     """
+    # 1. Clean up temporary files on disk
+    try:
+        import shutil
+        workspace = get_workspace_dir()
+        if os.path.exists(workspace):
+            for item in os.listdir(workspace):
+                path = os.path.join(workspace, item)
+                if os.path.isdir(path):
+                    shutil.rmtree(path)
+                else:
+                    os.remove(path)
+    except Exception:
+        pass
+
     st.session_state[KEY_SESSION_ID] = _new_session_id()
     st.session_state[KEY_UPLOADED_PATHS] = {}
     st.session_state[KEY_WORKFLOW_RESULT] = None
     st.session_state[KEY_IS_RUNNING] = False
+    st.session_state[KEY_TRACKED_UPLOADS] = {}
     st.session_state["uploader_version"] = st.session_state.get("uploader_version", 0) + 1
 
 
@@ -142,16 +159,35 @@ def get_uploaded_file_paths() -> list[str]:
     return [paths.get(k, "") for k in DATASET_KEYS]
 
 
+def can_run_analysis() -> bool:
+    """
+    Authoritative helper function to check if the analysis can be run
+    based on the selected analysis type and uploaded files.
+    """
+    analysis_type = st.session_state.get("analysis_type_selector", "Executive")
+    uploaded = st.session_state.get("uploaded_files", {})
+
+    if analysis_type == "Inventory":
+        return uploaded.get("inventory") is not None
+    elif analysis_type == "Search":
+        return uploaded.get("search_logs") is not None
+    elif analysis_type == "Promotions":
+        return uploaded.get("promotions") is not None
+    elif analysis_type == "Executive":
+        return all(uploaded.get(k) is not None for k in ["products", "inventory", "search_logs", "promotions"])
+    return False
+
+
 def all_files_uploaded() -> bool:
     """Return True when all four CSV datasets have been staged."""
-    paths = st.session_state.get(KEY_UPLOADED_PATHS, {})
-    return all(k in paths for k in DATASET_KEYS)
+    uploaded = st.session_state.get("uploaded_files", {})
+    return all(uploaded.get(k) is not None for k in DATASET_KEYS)
 
 
 def any_analysis_files_uploaded() -> bool:
-    """Return True when at least one core analysis CSV (inventory, search_logs, or promotions) has been staged."""
-    paths = st.session_state.get(KEY_UPLOADED_PATHS, {})
-    return any(k in paths for k in ["inventory", "search_logs", "promotions"])
+    """Return True when at least one core analysis CSV has been staged."""
+    uploaded = st.session_state.get("uploaded_files", {})
+    return any(uploaded.get(k) is not None for k in ["inventory", "search_logs", "promotions"])
 
 
 def _new_session_id() -> str:
@@ -175,3 +211,74 @@ def _resolve_workspace() -> str:
         workspace = os.path.join(tempfile.gettempdir(), "growth-advisor")
     os.makedirs(workspace, exist_ok=True)
     return workspace
+
+
+def handle_upload_change(key: str) -> None:
+    """
+    Callback triggered when st.file_uploader for a dataset changes.
+    Stages the new upload or deletes the staged file on deletion.
+    """
+    import os
+    widget_map = {
+        "products": "upload_products",
+        "inventory": "upload_inventory",
+        "search_logs": "upload_search",
+        "promotions": "upload_promotions"
+    }
+    widget_key = widget_map.get(key)
+    if not widget_key or widget_key not in st.session_state:
+        return
+
+    file_obj = st.session_state[widget_key]
+    uploaded_files = st.session_state.setdefault("uploaded_files", {
+        "products": None,
+        "inventory": None,
+        "search_logs": None,
+        "promotions": None
+    })
+    tracked = st.session_state.setdefault(KEY_TRACKED_UPLOADS, {})
+
+    if file_obj is not None:
+        # Stage/replace file on disk
+        old_path = uploaded_files.get(key)
+        if old_path and os.path.exists(old_path):
+            try:
+                os.remove(old_path)
+            except Exception:
+                pass
+
+        try:
+            session_id = get_session_id()
+            workspace = get_workspace_dir()
+            session_dir = os.path.join(workspace, session_id)
+            os.makedirs(session_dir, exist_ok=True)
+            dest_path = os.path.join(session_dir, f"{key}.csv")
+
+            file_obj.seek(0)
+            file_bytes = file_obj.read()
+            with open(dest_path, "wb") as fh:
+                fh.write(file_bytes)
+
+            uploaded_files[key] = dest_path
+            tracked[key] = {"name": file_obj.name, "size": file_obj.size}
+            st.session_state[KEY_TRACKED_UPLOADS] = tracked
+
+            # Automatically clear old results/validation cache
+            st.session_state[KEY_WORKFLOW_RESULT] = None
+        except Exception as exc:
+            st.error(f"Failed to stage {key}: {exc}")
+    else:
+        # File cleared/deleted
+        old_path = uploaded_files.get(key)
+        if old_path and os.path.exists(old_path):
+            try:
+                os.remove(old_path)
+            except Exception:
+                pass
+        uploaded_files[key] = None
+        if key in tracked:
+            del tracked[key]
+        st.session_state[KEY_TRACKED_UPLOADS] = tracked
+
+        # Automatically clear old results/validation cache
+        st.session_state[KEY_WORKFLOW_RESULT] = None

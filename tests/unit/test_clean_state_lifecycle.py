@@ -232,3 +232,93 @@ def test_scenario_4_workflow_exception_recovery(mock_streamlit_state, tmp_path) 
         res = mock_streamlit_state[KEY_WORKFLOW_RESULT]
         assert isinstance(res, GrowthAdvisorState)
         assert res.workflow_status == "complete"
+
+
+def test_can_run_analysis(mock_streamlit_state) -> None:
+    """Test that can_run_analysis determines run eligibility based on analysis type and staged files."""
+    from src.ui.session import can_run_analysis
+
+    # 1. Executive requires all files
+    mock_streamlit_state["analysis_type_selector"] = "Executive"
+    mock_streamlit_state["uploaded_files"] = {
+        "products": None,
+        "inventory": None,
+        "search_logs": None,
+        "promotions": None
+    }
+    assert not can_run_analysis()
+
+    mock_streamlit_state["uploaded_files"] = {
+        "products": "path1",
+        "inventory": "path2",
+        "search_logs": "path3",
+        "promotions": "path4"
+    }
+    assert can_run_analysis()
+
+    # 2. Inventory only requires inventory
+    mock_streamlit_state["analysis_type_selector"] = "Inventory"
+    mock_streamlit_state["uploaded_files"] = {
+        "products": None,
+        "inventory": "path2",
+        "search_logs": None,
+        "promotions": None
+    }
+    assert can_run_analysis()
+
+    # 3. Search only requires search_logs
+    mock_streamlit_state["analysis_type_selector"] = "Search"
+    mock_streamlit_state["uploaded_files"] = {
+        "products": None,
+        "inventory": None,
+        "search_logs": "path3",
+        "promotions": None
+    }
+    assert can_run_analysis()
+
+    # 4. Promotions only requires promotions
+    mock_streamlit_state["analysis_type_selector"] = "Promotions"
+    mock_streamlit_state["uploaded_files"] = {
+        "products": None,
+        "inventory": None,
+        "search_logs": None,
+        "promotions": "path4"
+    }
+    assert can_run_analysis()
+
+
+def test_handle_upload_change(mock_streamlit_state, tmp_path) -> None:
+    """Test that handle_upload_change stages upload files and updates state."""
+    from src.ui.session import KEY_TRACKED_UPLOADS, handle_upload_change
+
+    workspace_root = str(tmp_path)
+    mock_streamlit_state["ga_workspace_dir"] = workspace_root
+    mock_streamlit_state["ga_session_id"] = "test-session"
+    mock_streamlit_state["uploaded_files"] = {
+        "products": None,
+        "inventory": None,
+        "search_logs": None,
+        "promotions": None
+    }
+
+    # Simulate products file upload
+    file_obj = MagicMock()
+    file_obj.name = "products.csv"
+    file_obj.read.return_value = b"product_id,name,price\n1,shoes,10.0"
+    mock_streamlit_state["upload_products"] = file_obj
+
+    # Call change handler
+    handle_upload_change("products")
+
+    # Verify staged to disk and state updated
+    assert mock_streamlit_state["uploaded_files"]["products"] is not None
+    assert mock_streamlit_state[KEY_TRACKED_UPLOADS]["products"]["name"] == "products.csv"
+
+    # Simulate user clearing uploader ('X')
+    mock_streamlit_state["upload_products"] = None
+    handle_upload_change("products")
+
+    # Verify staged file path is cleared
+    assert mock_streamlit_state["uploaded_files"]["products"] is None
+    assert "products" not in mock_streamlit_state[KEY_TRACKED_UPLOADS]
+

@@ -33,7 +33,7 @@ from src.models.briefing import ExecutiveBriefing
 from src.models.recommendations import RecommendationCard
 from src.models.security import SecurityAssessment
 from src.models.state import GrowthAdvisorState
-from src.ui.session import DATASET_LABELS, KEY_UPLOADED_PATHS
+from src.ui.session import DATASET_LABELS
 
 # ---------------------------------------------------------------------------
 # Colour palette (used consistently across all components)
@@ -90,14 +90,10 @@ def render_upload_panel() -> dict[str, Any]:
     Returns:
         Dict mapping dataset_key → UploadedFile (or None if not uploaded).
     """
-    analysis_type = st.selectbox(
-        "Select Analysis Type",
-        ["Executive", "Inventory", "Search", "Promotions"],
-        key="analysis_type_selector",
-        help="Select the type of growth analysis to execute. The system will dynamically request the required CSV datasets."
-    )
+    analysis_type = st.session_state.get("analysis_type_selector", "Executive")
 
     type_map = {
+        "Products": ["products"],
         "Inventory": ["products", "inventory"],
         "Search": ["products", "search_logs"],
         "Promotions": ["products", "promotions"],
@@ -113,23 +109,36 @@ def render_upload_panel() -> dict[str, Any]:
     )
 
     uploaded: dict[str, Any] = {}
-    existing = st.session_state.get(KEY_UPLOADED_PATHS, {})
+    uploaded_files = st.session_state.setdefault("uploaded_files", {
+        "products": None,
+        "inventory": None,
+        "search_logs": None,
+        "promotions": None
+    })
+
+    widget_map = {
+        "products": "upload_products",
+        "inventory": "upload_inventory",
+        "search_logs": "upload_search",
+        "promotions": "upload_promotions"
+    }
 
     cols = st.columns(len(required_keys))
     for idx, key in enumerate(required_keys):
         with cols[idx]:
-            already_staged = key in existing
             label = DATASET_LABELS[key]
-            badge = " ✅" if already_staged else ""
-            version = st.session_state.get("uploader_version", 0)
+            widget_key = widget_map[key]
             uploaded_file = st.file_uploader(
-                f"{label}{badge}",
+                label,
                 type=["csv"],
-                key=f"uploader_{key}_{version}",
+                key=widget_key,
                 help=f"Upload {key.replace('_', ' ')}.csv — max 5 MB",
             )
             uploaded[key] = uploaded_file
-            if already_staged and uploaded_file is None:
+
+            # Render status
+            is_staged = uploaded_files.get(key) is not None
+            if is_staged:
                 st.success("Staged ✓", icon="✅")
 
     return uploaded
@@ -158,23 +167,25 @@ def render_run_button(unlocked: bool, is_running: bool) -> bool:
             "⬆️ Upload at least one analysis CSV file (inventory, search logs, or promotions) to unlock the analysis.",
             icon="ℹ️",
         )
-        st.button("🔬 Run AI Analysis", disabled=True, use_container_width=True)
+        st.button("🔬 Run AI Analysis", disabled=True, width="stretch", key="run_btn_disabled")
         return False
 
     if is_running:
         st.button(
             "⏳ Analysis in Progress…",
             disabled=True,
-            use_container_width=True,
+            width="stretch",
             type="primary",
+            key="run_btn_running"
         )
         return False
 
     clicked = st.button(
         "🔬 Run AI Analysis",
-        use_container_width=True,
+        width="stretch",
         type="primary",
         help="Launch the 8-node AI workflow: security scan → KPI analysis → strategic synthesis",
+        key="run_btn_active"
     )
     return bool(clicked)
 
@@ -439,13 +450,17 @@ def render_skipped_kpi_card(title: str, icon: str) -> None:
         st.write("Required CSV file was not uploaded for this analysis domain.")
 
 
-def render_domain_findings(state: GrowthAdvisorState, domain: str) -> None:
+def render_domain_findings(
+    state: GrowthAdvisorState,
+    domain: str,
+    key_prefix: str = "domain"
+) -> None:
     """Render structured visual layout for a specific analysis domain."""
     import os
 
     import pandas as pd
-    import plotly.express as px
-    import plotly.graph_objects as go
+    import plotly.express as px  # type: ignore[import-untyped]
+    import plotly.graph_objects as go  # type: ignore[import-untyped]
 
     from src.skills.kpi_calculation import SearchKPIs
 
@@ -518,7 +533,7 @@ def render_domain_findings(state: GrowthAdvisorState, domain: str) -> None:
                 plot_bgcolor="rgba(0,0,0,0)",
                 margin=dict(l=30, r=30, t=50, b=30),
             )
-            st.plotly_chart(fig, use_container_width=True, key=f"domain_{domain}_health_chart")
+            st.plotly_chart(fig, width="stretch", key=f"{key_prefix}_{domain}_health_chart")
 
         elif domain == "search":
             df_sorted = df.copy()
@@ -539,7 +554,7 @@ def render_domain_findings(state: GrowthAdvisorState, domain: str) -> None:
                 plot_bgcolor="rgba(0,0,0,0)",
                 margin=dict(l=30, r=30, t=50, b=30),
             )
-            st.plotly_chart(fig, use_container_width=True, key=f"domain_{domain}_ctr_chart")
+            st.plotly_chart(fig, width="stretch", key=f"{key_prefix}_{domain}_ctr_chart")
 
         elif domain == "promotion":
             df_sorted = df.head(10)
@@ -565,7 +580,7 @@ def render_domain_findings(state: GrowthAdvisorState, domain: str) -> None:
                 plot_bgcolor="rgba(0,0,0,0)",
                 margin=dict(l=30, r=30, t=50, b=30),
             )
-            st.plotly_chart(fig, use_container_width=True, key=f"domain_{domain}_roi_chart")
+            st.plotly_chart(fig, width="stretch", key=f"{key_prefix}_{domain}_roi_chart")
     else:
         st.caption("Visualisation not available.")
 
@@ -579,12 +594,12 @@ def render_domain_findings(state: GrowthAdvisorState, domain: str) -> None:
 
     # 4. Data table
     if df is not None and not df.empty:
-        st.dataframe(df, use_container_width=True, hide_index=True)
+        st.dataframe(df, width="stretch", hide_index=True, key=f"{key_prefix}_{domain}_raw_table")
     else:
         st.caption("Data table not available.")
 
 
-def render_tab_history(history: list[dict[str, Any]]) -> None:
+def render_tab_history(history: list[dict[str, Any]], key_prefix: str = "tab") -> None:
     """Render run history directly inside a tab."""
     st.subheader("📚 Saved Analyses")
     if not history:
@@ -602,7 +617,7 @@ def render_tab_history(history: list[dict[str, Any]]) -> None:
         })
     import pandas as pd
     df = pd.DataFrame(rows)
-    st.dataframe(df, use_container_width=True, hide_index=True)
+    st.dataframe(df, width="stretch", hide_index=True, key=f"{key_prefix}_history_raw_table")
 
 
 # ===========================================================================
@@ -621,8 +636,8 @@ def render_briefing_viewer(briefing: ExecutiveBriefing, state: GrowthAdvisorStat
     import os
 
     import pandas as pd
-    import plotly.express as px
-    import plotly.graph_objects as go
+    import plotly.express as px  # type: ignore[import-untyped]
+    import plotly.graph_objects as go  # type: ignore[import-untyped]
 
     from src.skills.kpi_calculation import SearchKPIs
 
@@ -695,7 +710,7 @@ def render_briefing_viewer(briefing: ExecutiveBriefing, state: GrowthAdvisorStat
         })
     if top_5_rows:
         top_5_df = pd.DataFrame(top_5_rows)
-        st.dataframe(top_5_df, use_container_width=True, hide_index=True)
+        st.dataframe(top_5_df, width="stretch", hide_index=True, key="dashboard_top_5_priorities_df")
     else:
         st.info("No priority items available.")
 
@@ -747,7 +762,7 @@ def render_briefing_viewer(briefing: ExecutiveBriefing, state: GrowthAdvisorStat
                 plot_bgcolor="rgba(0,0,0,0)",
                 margin=dict(l=30, r=30, t=50, b=30),
             )
-            st.plotly_chart(fig_inv, use_container_width=True, key="dashboard_inventory_chart")
+            st.plotly_chart(fig_inv, width="stretch", key="dashboard_inventory_chart")
         else:
             st.caption("Inventory health visualization not available (inventory.csv missing or empty).")
 
@@ -771,12 +786,12 @@ def render_briefing_viewer(briefing: ExecutiveBriefing, state: GrowthAdvisorStat
                 plot_bgcolor="rgba(0,0,0,0)",
                 margin=dict(l=30, r=30, t=50, b=30),
             )
-            st.plotly_chart(fig_search, use_container_width=True, key="dashboard_search_chart")
+            st.plotly_chart(fig_search, width="stretch", key="dashboard_search_chart")
         else:
             st.caption("Search query visualization not available (search_logs.csv missing or empty).")
 
-    # Chart 3 rendered full-width underneath with top margin
-    st.markdown("<div style='margin-top: 30px;'></div>", unsafe_allow_html=True)
+    # Chart 3 rendered full-width underneath
+    st.divider()
     if promo_df is not None and not promo_df.empty:
         df_sorted = promo_df.head(10)
         fig_promo = go.Figure()
@@ -801,7 +816,7 @@ def render_briefing_viewer(briefing: ExecutiveBriefing, state: GrowthAdvisorStat
             plot_bgcolor="rgba(0,0,0,0)",
             margin=dict(l=30, r=30, t=50, b=30),
         )
-        st.plotly_chart(fig_promo, use_container_width=True, key="dashboard_promotion_chart")
+        st.plotly_chart(fig_promo, width="stretch", key="dashboard_promotion_chart")
     else:
         st.caption("Promotions ROI visualization not available (promotions.csv missing or empty).")
 
@@ -814,6 +829,7 @@ def render_briefing_viewer(briefing: ExecutiveBriefing, state: GrowthAdvisorStat
         file_name=f"growth_briefing_{briefing.session_id[:8]}.md",
         mime="text/markdown",
         help="Download the executive briefing as a Markdown file",
+        key="dashboard_download_briefing"
     )
 
 
@@ -861,7 +877,7 @@ def render_execution_metrics(state: GrowthAdvisorState) -> None:
 
         import pandas as pd
         df = pd.DataFrame(rows)
-        st.dataframe(df, use_container_width=True, hide_index=True)
+        st.dataframe(df, width="stretch", hide_index=True, key="metrics_trace_table")
 
 
 # ===========================================================================
@@ -906,7 +922,7 @@ def render_history_panel(
         clicked = st.button(
             f"{status_icon} {timestamp}  ·  {session_id}…  ·  {duration:.1f}s  {safety_icon}",
             key=f"history_run_{run_id}",
-            use_container_width=True,
+            width="stretch",
             help=f"Run ID: {run_id}",
             type="secondary",
         )
@@ -1078,7 +1094,7 @@ def render_executive_report_page(briefing: ExecutiveBriefing, state: GrowthAdvis
         })
     if top_5_rows:
         top_5_df = pd.DataFrame(top_5_rows)
-        st.dataframe(top_5_df, use_container_width=True, hide_index=True)
+        st.dataframe(top_5_df, width="stretch", hide_index=True, key="report_top_5_priorities_df")
     else:
         st.info("No priority items available.")
 
@@ -1099,7 +1115,7 @@ def render_executive_report_page(briefing: ExecutiveBriefing, state: GrowthAdvis
         })
     if matrix_rows:
         matrix_df = pd.DataFrame(matrix_rows)
-        st.dataframe(matrix_df, use_container_width=True, hide_index=True)
+        st.dataframe(matrix_df, width="stretch", hide_index=True, key="report_matrix_df")
     else:
         st.info("No opportunities generated to display.")
 
