@@ -245,7 +245,6 @@ def _resolve_workspace() -> str:
 
 
 def handle_upload_change(key: str) -> None:
-    logger.warning("===== CALLBACK FIRED ===== dataset=%s", key)
     """
     Callback triggered when st.file_uploader for a dataset changes.
     """
@@ -267,7 +266,6 @@ def handle_upload_change(key: str) -> None:
     tracked = st.session_state.setdefault(KEY_TRACKED_UPLOADS, {})
 
     if file_obj is not None:
-        print(f"UPLOAD branch for {key}")
         # Stage/replace file on disk
         old_path = st.session_state.get(state_key)
         if old_path and os.path.exists(old_path):
