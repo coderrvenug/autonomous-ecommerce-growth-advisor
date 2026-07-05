@@ -97,9 +97,8 @@ def render_sidebar(run_workflow_fn: Any) -> None:
                 st.error(f"Failed to load demo data: {exc}", icon="🚨")
 
         if st.button("Clear Session", width="stretch", key="action_clear"):
-            start_new_analysis()
             st.session_state["nav"] = "Dashboard"
-            st.rerun()
+            start_new_analysis()
 
         st.divider()
 

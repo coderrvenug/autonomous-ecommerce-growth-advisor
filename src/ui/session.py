@@ -6,15 +6,14 @@ st.session_state dict. Provides helpers for session ID generation, workspace
 directory creation, and CSV staging.
 """
 from __future__ import annotations
-from _pytest import monkeypatch
 
+import logging
 import os
 import tempfile
 import uuid
 from typing import Any
 
 import streamlit as st
-import logging
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +55,7 @@ def init_session() -> None:
         KEY_HISTORY: [],
         KEY_SELECTED_RUN_ID: None,
         KEY_TRACKED_UPLOADS: {},
+        "uploader_version": 0,
     }
     for key, value in defaults.items():
         if key not in st.session_state:
@@ -90,11 +90,8 @@ def start_new_analysis() -> None:
     st.session_state["analysis_complete"] = False
     st.session_state[KEY_IS_RUNNING] = False
     st.session_state[KEY_TRACKED_UPLOADS] = {}
-
-    # Programmatically clear the Streamlit widget states
-    for widget_key in ["upload_products", "upload_inventory", "upload_search", "upload_promotions"]:
-        if widget_key in st.session_state:
-            st.session_state[widget_key] = None
+    st.session_state["uploader_version"] = st.session_state.get("uploader_version", 0) + 1
+    st.rerun()
 
 
 def reset_session() -> None:
@@ -249,16 +246,18 @@ def handle_upload_change(key: str) -> None:
     Callback triggered when st.file_uploader for a dataset changes.
     """
     import os
+    version = st.session_state.get("uploader_version", 0)
     widget_map = {
         "products": "upload_products",
         "inventory": "upload_inventory",
         "search_logs": "upload_search",
         "promotions": "upload_promotions"
     }
-
-    
-    widget_key = widget_map.get(key)
-    if not widget_key or widget_key not in st.session_state:
+    base_key = widget_map.get(key)
+    if not base_key:
+        return
+    widget_key = f"{base_key}_{version}"
+    if widget_key not in st.session_state:
         return
 
     file_obj = st.session_state[widget_key]

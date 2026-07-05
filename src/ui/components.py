@@ -118,7 +118,8 @@ def render_upload_panel() -> None:
     for idx, key in enumerate(required_keys):
         with cols[idx]:
             label = DATASET_LABELS[key]
-            widget_key = widget_map[key]
+            version = st.session_state.get("uploader_version", 0)
+            widget_key = f"{widget_map[key]}_{version}"
             st.file_uploader(
                 label,
                 type=["csv"],

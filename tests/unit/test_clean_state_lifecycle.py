@@ -309,11 +309,12 @@ def test_handle_upload_change(mock_streamlit_state, tmp_path) -> None:
     mock_streamlit_state["uploaded_search_logs"] = None
     mock_streamlit_state["uploaded_promotions"] = None
 
+    mock_streamlit_state["uploader_version"] = 0
     # Simulate products file upload
     file_obj = MagicMock()
     file_obj.name = "products.csv"
     file_obj.read.return_value = b"product_id,name,price\n1,shoes,10.0"
-    mock_streamlit_state["upload_products"] = file_obj
+    mock_streamlit_state["upload_products_0"] = file_obj
 
     # Call change handler
     handle_upload_change("products")
@@ -323,7 +324,7 @@ def test_handle_upload_change(mock_streamlit_state, tmp_path) -> None:
     assert mock_streamlit_state[KEY_TRACKED_UPLOADS]["products"]["name"] == "products.csv"
 
     # Simulate user clearing uploader ('X')
-    mock_streamlit_state["upload_products"] = None
+    mock_streamlit_state["upload_products_0"] = None
     handle_upload_change("products")
 
     # Verify staged file path is cleared
