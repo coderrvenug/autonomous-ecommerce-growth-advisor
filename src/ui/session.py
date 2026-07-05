@@ -5,8 +5,8 @@ Manages the lifecycle of a single analysis session within the Streamlit
 st.session_state dict. Provides helpers for session ID generation, workspace
 directory creation, and CSV staging.
 """
-
 from __future__ import annotations
+from _pytest import monkeypatch
 
 import os
 import tempfile
@@ -14,6 +14,9 @@ import uuid
 from typing import Any
 
 import streamlit as st
+import logging
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Session state key constants
@@ -59,9 +62,10 @@ def init_session() -> None:
             st.session_state[key] = value
 
 
-def reset_session() -> None:
+def start_new_analysis() -> None:
     """
-    Reset the session to begin a new analysis run.
+    Generate new session ID, clear uploaded datasets, workflow state,
+    recommendations, cached charts, executive summary, and validation messages.
     """
     # 1. Clean up temporary files on disk
     try:
@@ -86,7 +90,18 @@ def reset_session() -> None:
     st.session_state["analysis_complete"] = False
     st.session_state[KEY_IS_RUNNING] = False
     st.session_state[KEY_TRACKED_UPLOADS] = {}
-    st.session_state["uploader_version"] = st.session_state.get("uploader_version", 0) + 1
+
+    # Programmatically clear the Streamlit widget states
+    for widget_key in ["upload_products", "upload_inventory", "upload_search", "upload_promotions"]:
+        if widget_key in st.session_state:
+            st.session_state[widget_key] = None
+
+
+def reset_session() -> None:
+    """
+    Legacy alias for start_new_analysis.
+    """
+    start_new_analysis()
 
 
 def get_session_id() -> str:
@@ -230,6 +245,7 @@ def _resolve_workspace() -> str:
 
 
 def handle_upload_change(key: str) -> None:
+    logger.warning("===== CALLBACK FIRED ===== dataset=%s", key)
     """
     Callback triggered when st.file_uploader for a dataset changes.
     """
@@ -240,6 +256,8 @@ def handle_upload_change(key: str) -> None:
         "search_logs": "upload_search",
         "promotions": "upload_promotions"
     }
+
+    
     widget_key = widget_map.get(key)
     if not widget_key or widget_key not in st.session_state:
         return
@@ -249,6 +267,7 @@ def handle_upload_change(key: str) -> None:
     tracked = st.session_state.setdefault(KEY_TRACKED_UPLOADS, {})
 
     if file_obj is not None:
+        print(f"UPLOAD branch for {key}")
         # Stage/replace file on disk
         old_path = st.session_state.get(state_key)
         if old_path and os.path.exists(old_path):

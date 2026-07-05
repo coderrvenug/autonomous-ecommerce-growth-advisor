@@ -1,7 +1,3 @@
-"""
-src.ui.sidebar — SaaS navigation and sidebar layout logic.
-"""
-
 from __future__ import annotations
 
 from typing import Any
@@ -14,7 +10,7 @@ from src.ui.session import (
     can_run_analysis,
     get_session_id,
     get_workspace_dir,
-    reset_session,
+    start_new_analysis,
 )
 
 
@@ -101,7 +97,7 @@ def render_sidebar(run_workflow_fn: Any) -> None:
                 st.error(f"Failed to load demo data: {exc}", icon="🚨")
 
         if st.button("Clear Session", width="stretch", key="action_clear"):
-            reset_session()
+            start_new_analysis()
             st.session_state["nav"] = "Dashboard"
             st.rerun()
 
