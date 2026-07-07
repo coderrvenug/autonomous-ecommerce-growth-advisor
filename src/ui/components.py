@@ -90,7 +90,6 @@ def render_upload_panel() -> None:
     analysis_type = st.session_state.get("analysis_type", "Executive")
 
     type_map = {
-        "Products": ["products"],
         "Inventory": ["products", "inventory"],
         "Search": ["products", "search_logs"],
         "Promotions": ["products", "promotions"],
@@ -450,8 +449,6 @@ def render_domain_findings(
     import os
 
     import pandas as pd
-    import plotly.express as px  # type: ignore[import-untyped]
-    import plotly.graph_objects as go  # type: ignore[import-untyped]
 
     from src.skills.kpi_calculation import SearchKPIs
 
@@ -502,29 +499,7 @@ def render_domain_findings(
     if df is not None and not df.empty:
         if domain == "inventory":
             df_sorted = df.head(10)
-            fig = go.Figure()
-            fig.add_trace(go.Bar(
-                x=df_sorted["product_id"],
-                y=df_sorted["stock_level"],
-                name="Stock On Hand",
-                marker_color="#27AE60"
-            ))
-            fig.add_trace(go.Bar(
-                x=df_sorted["product_id"],
-                y=df_sorted["reorder_point"],
-                name="Reorder Level",
-                marker_color="#C0392B"
-            ))
-            fig.update_layout(
-                title="Stock Level vs Reorder Point",
-                barmode="group",
-                xaxis_title="Product ID",
-                yaxis_title="Units",
-                paper_bgcolor="rgba(0,0,0,0)",
-                plot_bgcolor="rgba(0,0,0,0)",
-                margin=dict(l=30, r=30, t=50, b=30),
-            )
-            st.plotly_chart(fig, width="stretch", key=f"{key_prefix}_{domain}_health_chart")
+            st.bar_chart(df_sorted, x="product_id", y=["stock_level", "reorder_point"])
 
         elif domain == "search":
             df_sorted = df.copy()
@@ -532,46 +507,11 @@ def render_domain_findings(
                 lambda r: SearchKPIs.calculate_ctr(int(r["clicks"]), int(r["results_count"])), axis=1
             )
             df_sorted = df_sorted.sort_values("ctr", ascending=False).head(10)
-            fig = px.bar(
-                df_sorted,
-                x="query",
-                y="ctr",
-                title="CTR by Search Term",
-                labels={"query": "Query", "ctr": "Click-Through Rate"},
-                color_discrete_sequence=["#4A90D9"]
-            )
-            fig.update_layout(
-                paper_bgcolor="rgba(0,0,0,0)",
-                plot_bgcolor="rgba(0,0,0,0)",
-                margin=dict(l=30, r=30, t=50, b=30),
-            )
-            st.plotly_chart(fig, width="stretch", key=f"{key_prefix}_{domain}_ctr_chart")
+            st.bar_chart(df_sorted, x="query", y="ctr")
 
         elif domain == "promotion":
             df_sorted = df.head(10)
-            fig = go.Figure()
-            fig.add_trace(go.Bar(
-                x=df_sorted["promo_id"],
-                y=df_sorted["sales_before"],
-                name="Sales Before",
-                marker_color="#95A5A6"
-            ))
-            fig.add_trace(go.Bar(
-                x=df_sorted["promo_id"],
-                y=df_sorted["sales_during"],
-                name="Sales During",
-                marker_color="#E67E22"
-            ))
-            fig.update_layout(
-                title="Promotions Campaign Performance - Sales Lift",
-                barmode="group",
-                xaxis_title="Promotion ID",
-                yaxis_title="Sales ($)",
-                paper_bgcolor="rgba(0,0,0,0)",
-                plot_bgcolor="rgba(0,0,0,0)",
-                margin=dict(l=30, r=30, t=50, b=30),
-            )
-            st.plotly_chart(fig, width="stretch", key=f"{key_prefix}_{domain}_roi_chart")
+            st.bar_chart(df_sorted, x="promo_id", y=["sales_before", "sales_during"])
     else:
         st.caption("Visualisation not available.")
 
@@ -627,8 +567,6 @@ def render_briefing_viewer(briefing: ExecutiveBriefing, state: GrowthAdvisorStat
     import os
 
     import pandas as pd
-    import plotly.express as px  # type: ignore[import-untyped]
-    import plotly.graph_objects as go  # type: ignore[import-untyped]
 
     from src.skills.kpi_calculation import SearchKPIs
 
@@ -731,29 +669,7 @@ def render_briefing_viewer(briefing: ExecutiveBriefing, state: GrowthAdvisorStat
     with chart_col1:
         if inv_df is not None and not inv_df.empty:
             df_sorted = inv_df.head(10)
-            fig_inv = go.Figure()
-            fig_inv.add_trace(go.Bar(
-                x=df_sorted["product_id"],
-                y=df_sorted["stock_level"],
-                name="Stock On Hand",
-                marker_color="#27AE60"
-            ))
-            fig_inv.add_trace(go.Bar(
-                x=df_sorted["product_id"],
-                y=df_sorted["reorder_point"],
-                name="Reorder Level",
-                marker_color="#C0392B"
-            ))
-            fig_inv.update_layout(
-                title="Stock Level vs Reorder Point",
-                barmode="group",
-                xaxis_title="Product ID",
-                yaxis_title="Units",
-                paper_bgcolor="rgba(0,0,0,0)",
-                plot_bgcolor="rgba(0,0,0,0)",
-                margin=dict(l=30, r=30, t=50, b=30),
-            )
-            st.plotly_chart(fig_inv, width="stretch", key="dashboard_inventory_chart")
+            st.bar_chart(df_sorted, x="product_id", y=["stock_level", "reorder_point"])
         else:
             st.caption("Inventory health visualization not available (inventory.csv missing or empty).")
 
@@ -764,20 +680,7 @@ def render_briefing_viewer(briefing: ExecutiveBriefing, state: GrowthAdvisorStat
                 lambda r: SearchKPIs.calculate_ctr(int(r["clicks"]), int(r["results_count"])), axis=1
             )
             df_sorted = df_sorted.sort_values("ctr", ascending=False).head(10)
-            fig_search = px.bar(
-                df_sorted,
-                x="query",
-                y="ctr",
-                title="CTR by Search Term",
-                labels={"query": "Query", "ctr": "Click-Through Rate"},
-                color_discrete_sequence=["#4A90D9"]
-            )
-            fig_search.update_layout(
-                paper_bgcolor="rgba(0,0,0,0)",
-                plot_bgcolor="rgba(0,0,0,0)",
-                margin=dict(l=30, r=30, t=50, b=30),
-            )
-            st.plotly_chart(fig_search, width="stretch", key="dashboard_search_chart")
+            st.bar_chart(df_sorted, x="query", y="ctr")
         else:
             st.caption("Search query visualization not available (search_logs.csv missing or empty).")
 
@@ -785,29 +688,7 @@ def render_briefing_viewer(briefing: ExecutiveBriefing, state: GrowthAdvisorStat
     st.divider()
     if promo_df is not None and not promo_df.empty:
         df_sorted = promo_df.head(10)
-        fig_promo = go.Figure()
-        fig_promo.add_trace(go.Bar(
-            x=df_sorted["promo_id"],
-            y=df_sorted["sales_before"],
-            name="Sales Before",
-            marker_color="#95A5A6"
-        ))
-        fig_promo.add_trace(go.Bar(
-            x=df_sorted["promo_id"],
-            y=df_sorted["sales_during"],
-            name="Sales During",
-            marker_color="#E67E22"
-        ))
-        fig_promo.update_layout(
-            title="Promotions Campaign Performance - Sales Lift",
-            barmode="group",
-            xaxis_title="Promotion ID",
-            yaxis_title="Sales ($)",
-            paper_bgcolor="rgba(0,0,0,0)",
-            plot_bgcolor="rgba(0,0,0,0)",
-            margin=dict(l=30, r=30, t=50, b=30),
-        )
-        st.plotly_chart(fig_promo, width="stretch", key="dashboard_promotion_chart")
+        st.bar_chart(df_sorted, x="promo_id", y=["sales_before", "sales_during"])
     else:
         st.caption("Promotions ROI visualization not available (promotions.csv missing or empty).")
 

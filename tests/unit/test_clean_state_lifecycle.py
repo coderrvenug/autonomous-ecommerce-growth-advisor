@@ -272,28 +272,37 @@ def test_can_run_analysis(mock_streamlit_state) -> None:
     mock_streamlit_state["uploaded_promotions"] = "path4"
     assert can_run_analysis()
 
-    # 2. Inventory only requires inventory
+    # 2. Inventory requires products and inventory
     mock_streamlit_state["analysis_type"] = "Inventory"
     mock_streamlit_state["uploaded_products"] = None
     mock_streamlit_state["uploaded_inventory"] = "path2"
     mock_streamlit_state["uploaded_search_logs"] = None
     mock_streamlit_state["uploaded_promotions"] = None
+    assert not can_run_analysis()
+
+    mock_streamlit_state["uploaded_products"] = "path1"
     assert can_run_analysis()
 
-    # 3. Search only requires search_logs
+    # 3. Search requires products and search_logs
     mock_streamlit_state["analysis_type"] = "Search"
     mock_streamlit_state["uploaded_products"] = None
     mock_streamlit_state["uploaded_inventory"] = None
     mock_streamlit_state["uploaded_search_logs"] = "path3"
     mock_streamlit_state["uploaded_promotions"] = None
+    assert not can_run_analysis()
+
+    mock_streamlit_state["uploaded_products"] = "path1"
     assert can_run_analysis()
 
-    # 4. Promotions only requires promotions
+    # 4. Promotions requires products and promotions
     mock_streamlit_state["analysis_type"] = "Promotions"
     mock_streamlit_state["uploaded_products"] = None
     mock_streamlit_state["uploaded_inventory"] = None
     mock_streamlit_state["uploaded_search_logs"] = None
     mock_streamlit_state["uploaded_promotions"] = "path4"
+    assert not can_run_analysis()
+
+    mock_streamlit_state["uploaded_products"] = "path1"
     assert can_run_analysis()
 
 
@@ -330,4 +339,46 @@ def test_handle_upload_change(mock_streamlit_state, tmp_path) -> None:
     # Verify staged file path is cleared
     assert mock_streamlit_state["uploaded_products"] is None
     assert "products" not in mock_streamlit_state[KEY_TRACKED_UPLOADS]
+
+
+def test_load_demo_data_by_analysis_type(mock_streamlit_state, tmp_path) -> None:
+    """Test that load_demo_data loads the correct subset of files for each analysis type."""
+    from src.ui.sidebar import load_demo_data
+
+    workspace_root = str(tmp_path)
+    mock_streamlit_state["ga_workspace_dir"] = workspace_root
+    mock_streamlit_state["ga_session_id"] = "demo-test-session"
+
+    # 1. Inventory
+    mock_streamlit_state["analysis_type"] = "Inventory"
+    load_demo_data()
+    assert mock_streamlit_state["uploaded_products"] is not None
+    assert mock_streamlit_state["uploaded_inventory"] is not None
+    assert mock_streamlit_state["uploaded_search_logs"] is None
+    assert mock_streamlit_state["uploaded_promotions"] is None
+
+    # 2. Search
+    mock_streamlit_state["analysis_type"] = "Search"
+    load_demo_data()
+    assert mock_streamlit_state["uploaded_products"] is not None
+    assert mock_streamlit_state["uploaded_inventory"] is None
+    assert mock_streamlit_state["uploaded_search_logs"] is not None
+    assert mock_streamlit_state["uploaded_promotions"] is None
+
+    # 3. Promotions
+    mock_streamlit_state["analysis_type"] = "Promotions"
+    load_demo_data()
+    assert mock_streamlit_state["uploaded_products"] is not None
+    assert mock_streamlit_state["uploaded_inventory"] is None
+    assert mock_streamlit_state["uploaded_search_logs"] is None
+    assert mock_streamlit_state["uploaded_promotions"] is not None
+
+    # 4. Executive
+    mock_streamlit_state["analysis_type"] = "Executive"
+    load_demo_data()
+    assert mock_streamlit_state["uploaded_products"] is not None
+    assert mock_streamlit_state["uploaded_inventory"] is not None
+    assert mock_streamlit_state["uploaded_search_logs"] is not None
+    assert mock_streamlit_state["uploaded_promotions"] is not None
+
 

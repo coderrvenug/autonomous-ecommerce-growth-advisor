@@ -15,7 +15,7 @@ from src.ui.session import (
 
 
 def load_demo_data() -> None:
-    """Load sample CSV files directly from data/sample/ into the staged workspace."""
+    """Load sample CSV files directly from data/sample/ into the staged workspace based on current analysis type."""
     import os
     import shutil
     session_id = get_session_id()
@@ -24,71 +24,68 @@ def load_demo_data() -> None:
     os.makedirs(session_dir, exist_ok=True)
     demo_dir = os.path.join("data", "sample")
 
+    analysis_type = st.session_state.get("analysis_type", "Executive")
+    if analysis_type == "Inventory":
+        keys_to_load = ["products", "inventory"]
+    elif analysis_type == "Search":
+        keys_to_load = ["products", "search_logs"]
+    elif analysis_type == "Promotions":
+        keys_to_load = ["products", "promotions"]
+    else:  # Executive
+        keys_to_load = ["products", "inventory", "search_logs", "promotions"]
+
     for key in DATASET_KEYS:
-        src_file = os.path.join(demo_dir, f"{key}.csv")
-        if os.path.exists(src_file):
+        if key in keys_to_load:
+            src_file = os.path.join(demo_dir, f"{key}.csv")
+            if os.path.exists(src_file):
+                dest_file = os.path.join(session_dir, f"{key}.csv")
+                shutil.copy(src_file, dest_file)
+                st.session_state[f"uploaded_{key}"] = dest_file
+        else:
+            # Clear files and state not required by the active analysis
+            st.session_state[f"uploaded_{key}"] = None
             dest_file = os.path.join(session_dir, f"{key}.csv")
-            shutil.copy(src_file, dest_file)
-            st.session_state[f"uploaded_{key}"] = dest_file
+            if os.path.exists(dest_file):
+                try:
+                    os.remove(dest_file)
+                except Exception:
+                    pass
 
 
 def render_sidebar(run_workflow_fn: Any) -> None:
-    """Render the left sidebar, containing only analysis selectors, file status, and control actions."""
+    """Render the simplified left sidebar control panel."""
     with st.sidebar:
-        # 1. Header
-        st.subheader("Autonomous Growth Advisor")
+        # Section 1: Header
+        st.subheader("📊 Growth Advisor")
+        st.caption("AI-powered Retail Insights")
 
         st.divider()
 
-        # 2. Analysis Type Radio Selector
-        st.caption("ANALYSIS TYPE")
-        st.radio(
-            "Select Analysis Scope",
-            options=["Executive", "Inventory", "Search", "Promotions", "Products"],
-            key="analysis_type",
-            label_visibility="collapsed"
+        # Section 2: Analysis Type Selection
+        options = ["Executive", "Inventory", "Search", "Promotions"]
+        st.selectbox(
+            "Analysis Type",
+            options=options,
+            key="analysis_type"
         )
 
-        st.divider()
-
-        # 3. Dataset Status Section
-        st.subheader("Dataset Status")
-
-        datasets = [
-            ("Products", "uploaded_products"),
-            ("Inventory", "uploaded_inventory"),
-            ("Search Logs", "uploaded_search_logs"),
-            ("Promotions", "uploaded_promotions")
-        ]
-
-        for label, state_key in datasets:
-            is_uploaded = st.session_state.get(state_key) is not None
-            with st.container(border=True):
-                c1, c2 = st.columns([1, 1])
-                c1.write(f"**{label}**")
-                if is_uploaded:
-                    c2.write("✅ Uploaded")
-                else:
-                    c2.write("❌ Missing")
-
-        st.divider()
-
-        # 4. Control Buttons Section
-        st.subheader("Buttons")
+        # Section 3: Primary Action (immediately below selector)
         is_running = st.session_state.get(KEY_IS_RUNNING, False)
         disabled_run = not can_run_analysis() or is_running
 
         if st.button(
             "Run Analysis",
-            width="stretch",
             key="action_run",
-            disabled=disabled_run
+            disabled=disabled_run,
+            type="primary",
+            use_container_width=True
         ):
             run_workflow_fn()
             st.session_state["nav"] = "Dashboard"
             st.rerun()
 
-        if st.button("Load Demo Data", width="stretch", key="action_demo"):
+        # Section 4: Secondary Actions
+        if st.button("Load Sample Data", key="action_demo", use_container_width=True):
             try:
                 load_demo_data()
                 st.toast("✅ Demo data loaded successfully", icon="✅")
@@ -96,16 +93,6 @@ def render_sidebar(run_workflow_fn: Any) -> None:
             except Exception as exc:
                 st.error(f"Failed to load demo data: {exc}", icon="🚨")
 
-        if st.button("Clear Session", width="stretch", key="action_clear"):
+        if st.button("Start New Analysis", key="action_clear", use_container_width=True):
             st.session_state["nav"] = "Dashboard"
             start_new_analysis()
-
-        st.divider()
-
-        # 5. System Section
-        st.subheader("System")
-        result = st.session_state.get("workflow_state")
-        status_str = "Running" if is_running else ("Success" if result is not None and not isinstance(result, Exception) else "Idle")
-
-        st.text("Current Model: Gemini 2.5 Flash")
-        st.text(f"Workflow Status: {status_str}")

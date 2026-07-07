@@ -203,15 +203,13 @@ def can_run_analysis() -> bool:
     analysis_type = st.session_state.get("analysis_type", "Executive")
 
     if analysis_type == "Inventory":
-        return st.session_state.get("uploaded_inventory") is not None
+        return st.session_state.get("uploaded_products") is not None and st.session_state.get("uploaded_inventory") is not None
     elif analysis_type == "Search":
-        return st.session_state.get("uploaded_search_logs") is not None
+        return st.session_state.get("uploaded_products") is not None and st.session_state.get("uploaded_search_logs") is not None
     elif analysis_type == "Promotions":
-        return st.session_state.get("uploaded_promotions") is not None
+        return st.session_state.get("uploaded_products") is not None and st.session_state.get("uploaded_promotions") is not None
     elif analysis_type == "Executive":
         return all(st.session_state.get(f"uploaded_{k}") is not None for k in DATASET_KEYS)
-    elif analysis_type == "Products":
-        return st.session_state.get("uploaded_products") is not None
     return False
 
 

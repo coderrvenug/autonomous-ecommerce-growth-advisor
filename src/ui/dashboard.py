@@ -42,6 +42,7 @@ def render_main(sqlite_skill: Any, run_workflow_fn: Any) -> None:
     if result is not None and isinstance(result, Exception):
         st.error("Analysis stopped because uploaded files failed validation.")
         comp.render_error_panel(result)
+        render_welcome()
         return
 
     # GrowthAdvisorState result if successful
@@ -52,7 +53,8 @@ def render_main(sqlite_skill: Any, run_workflow_fn: Any) -> None:
             st.error("Analysis stopped because uploaded files failed validation.")
             comp.render_security_status(state.security_report)
             comp.render_aborted_panel(state)
-            comp.render_progress_panel(state.node_trace)
+            #comp.render_progress_panel(state.node_trace)
+            render_welcome()
             return
 
     # ── Routing ──
